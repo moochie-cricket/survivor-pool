@@ -991,6 +991,90 @@ export type Database = {
         }[]
       }
       is_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
+      rpc_castaway_value: {
+        Args: { p_max_episode_number?: number; p_season_id: string }
+        Returns: {
+          avg_points_per_episode: number
+          castaway_id: string
+          castaway_name: string
+          challenge_points: number
+          episodes_played: number
+          exit_episode_number: number
+          is_eliminated: boolean
+          manual_points: number
+          survival_points: number
+          total_points: number
+          tribe_color: string
+          tribe_name: string
+          twist_points: number
+        }[]
+      }
+      rpc_consensus_delta: {
+        Args: {
+          p_episode_number?: number
+          p_max_episode_number?: number
+          p_season_id: string
+        }
+        Returns: {
+          boldness_delta: number
+          castaway_id: string
+          castaway_name: string
+          consensus_avg_slot: number
+          display_name: string
+          episode_number: number
+          player_count: number
+          tribe_color: string
+          tribe_name: string
+          user_id: string
+          user_slot: number
+        }[]
+      }
+      rpc_slot_graveyard: {
+        Args: { p_max_episode_number?: number; p_season_id: string }
+        Returns: {
+          display_name: string
+          exit_type: string
+          is_locked: boolean
+          locked_castaway_headshot_url: string
+          locked_castaway_id: string
+          locked_castaway_name: string
+          locked_in_episode_number: number
+          multiplier: number
+          open_slots_count: number
+          remaining_power_pct: number
+          slot_number: number
+          total_slots_count: number
+          user_id: string
+        }[]
+      }
+      rpc_standings_history: {
+        Args: { p_max_episode_number?: number; p_season_id: string }
+        Returns: {
+          cumulative_points: number
+          display_name: string
+          episode_number: number
+          episode_points: number
+          episode_title: string
+          rank: number
+          user_id: string
+        }[]
+      }
+      rpc_tribe_dominance: {
+        Args: { p_max_episode_number?: number; p_season_id: string }
+        Returns: {
+          challenge_points: number
+          episode_number: number
+          is_merged_tribe: boolean
+          member_count: number
+          points_per_member: number
+          survival_points: number
+          total_points: number
+          tribe_color: string
+          tribe_id: string
+          tribe_name: string
+          twist_points: number
+        }[]
+      }
     }
     Enums: {
       [_ in never]: never
