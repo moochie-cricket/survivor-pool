@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Geist } from "next/font/google";
+import { Suspense } from "react";
 import { AppShell } from "@/components/layout/AppShell";
+import { getCurrentSession } from "@/lib/auth/session";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -19,6 +21,30 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+async function AuthenticatedLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const session = await getCurrentSession();
+
+  if (!session) {
+    return <>{children}</>;
+  }
+
+  return (
+    <AppShell
+      userDisplayName={session.displayName}
+      isAdmin={session.isAdmin}
+      initialSpoilerShield={session.spoilerShieldEnabled}
+      revealedThroughEpisode={session.revealedThroughEpisode}
+      latestScoredEpisode={session.latestScoredEpisode}
+    >
+      {children}
+    </AppShell>
+  );
+}
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -27,15 +53,15 @@ export default function RootLayout({
   return (
     <html lang="en" className={geistSans.variable}>
       <body className="font-sans antialiased">
-        {/* Temporary mock admin state until One-Tap Magic Link auth is wired */}
-        <AppShell
-          userDisplayName="Spencer"
-          isAdmin={true}
-          revealedThroughEpisode={0}
-          latestScoredEpisode={0}
+        <Suspense
+          fallback={
+            <div className="flex min-h-dvh items-center justify-center bg-slate-50 text-sm text-slate-500">
+              Loading Survivor Pool...
+            </div>
+          }
         >
-          {children}
-        </AppShell>
+          <AuthenticatedLayout>{children}</AuthenticatedLayout>
+        </Suspense>
       </body>
     </html>
   );

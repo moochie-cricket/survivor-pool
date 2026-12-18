@@ -1,9 +1,17 @@
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ArrowDownRight, ArrowUpRight, Flame, Minus } from "lucide-react";
-import { createServiceRoleClient } from "@/lib/supabase/server";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 async function StandingsLeaderboard() {
-  const supabase = createServiceRoleClient();
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    redirect("/login");
+  }
 
   const { data: season, error: seasonErr } = await supabase
     .from("seasons")
@@ -22,7 +30,7 @@ async function StandingsLeaderboard() {
   if (!season) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
-        No active season yet. Run <code>npx tsx scripts\seed.ts</code> to load demo data.
+        No active season yet.
       </div>
     );
   }
@@ -59,11 +67,14 @@ async function StandingsLeaderboard() {
           {(standings ?? []).map((row) => {
             const rankDelta = Number(row.prev_rank) - Number(row.rank);
             const powerPct = Number(row.remaining_power_pct);
+            const isMe = row.user_id === user.id;
 
             return (
               <li
                 key={row.user_id}
-                className="flex items-center justify-between gap-3 px-4 py-3.5"
+                className={`flex items-center justify-between gap-3 px-4 py-3.5 ${
+                  isMe ? "bg-amber-50/50" : ""
+                }`}
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <div className="flex w-7 flex-col items-center shrink-0">
@@ -90,6 +101,11 @@ async function StandingsLeaderboard() {
                   <div className="min-w-0">
                     <p className="truncate font-semibold text-slate-900">
                       {row.display_name}
+                      {isMe && (
+                        <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          You
+                        </span>
+                      )}
                     </p>
                     <p className="text-xs text-slate-500">
                       {row.open_slots_count}/{row.total_slots_count} slots open ·{" "}
