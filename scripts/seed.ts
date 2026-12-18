@@ -28,7 +28,7 @@ const supabase = createClient<Database>(
   { auth: { autoRefreshToken: false, persistSession: false } }
 );
 
-// Replace with your real email so magic-link testing works right away
+// Works with any number of users — edit or add more players anytime
 const SEED_USERS = [
   { email: "sphayd2@gmail.com", displayName: "Spencer", role: "admin" as const },
   { email: "alex@example.com", displayName: "Alex", role: "player" as const },
@@ -48,21 +48,27 @@ const CASTAWAYS = [
   { name: "Tessa", lastName: "Grant", tribeIdx: 1 },
   { name: "Omar", lastName: "Farooq", tribeIdx: 1 },
   { name: "Claire", lastName: "Bennett", tribeIdx: 1 },
-  { name: "Gavin", lastName: "Price", tribeIdx: 1 }, // Medevac Ep 2 (index 11)
+  { name: "Gavin", lastName: "Price", tribeIdx: 1 }, // Medevac Ep 2
   // Tribe 2: Vesi (6)
   { name: "Sienna", lastName: "Cruz", tribeIdx: 2 },
   { name: "Liam", lastName: "Walsh", tribeIdx: 2 },
   { name: "Zoe", lastName: "Kim", tribeIdx: 2 },
   { name: "Dante", lastName: "Cole", tribeIdx: 2 },
   { name: "Ruby", lastName: "Shaw", tribeIdx: 2 },
-  { name: "Owen", lastName: "Hart", tribeIdx: 2 }, // Voted out Ep 1 (index 17)
+  { name: "Owen", lastName: "Hart", tribeIdx: 2 }, // Voted out Ep 1
 ];
 
-async function getOrCreateUser(email: string, displayName: string, role: "admin" | "player") {
+async function getOrCreateUser(
+  email: string,
+  displayName: string,
+  role: "admin" | "player"
+) {
   const { data: listed, error: listErr } = await supabase.auth.admin.listUsers();
   if (listErr) throw listErr;
 
-  let userId = listed.users.find((u) => u.email?.toLowerCase() === email.toLowerCase())?.id;
+  let userId = listed.users.find(
+    (u) => u.email?.toLowerCase() === email.toLowerCase()
+  )?.id;
 
   if (!userId) {
     const { data, error } = await supabase.auth.admin.createUser({
@@ -76,7 +82,10 @@ async function getOrCreateUser(email: string, displayName: string, role: "admin"
 
   const { error: profErr } = await supabase
     .from("profiles")
-    .upsert({ id: userId, email, display_name: displayName, role }, { onConflict: "id" });
+    .upsert(
+      { id: userId, email, display_name: displayName, role },
+      { onConflict: "id" }
+    );
   if (profErr) throw profErr;
 
   return { id: userId, email, displayName, role };
@@ -92,8 +101,19 @@ async function main() {
     .maybeSingle();
 
   if (existing) {
-    console.log("Demo season S50-DEMO already exists. Skipping seed.");
-    return;
+    if (process.argv.includes("--reset")) {
+      console.log("Resetting existing S50-DEMO season...");
+      const { error: delErr } = await supabase
+        .from("seasons")
+        .delete()
+        .eq("id", existing.id);
+      if (delErr) throw delErr;
+    } else {
+      console.log(
+        "Demo season S50-DEMO already exists. Run with --reset to recreate it."
+      );
+      return;
+    }
   }
 
   // 1. Users & Profiles
@@ -101,7 +121,7 @@ async function main() {
   for (const u of SEED_USERS) {
     users.push(await getOrCreateUser(u.email, u.displayName, u.role));
   }
-  const [spencer, alex, jordan, taylor] = users;
+  const [spencer] = users;
   console.log(`Ready: ${users.length} users (${spencer.email} = admin)`);
 
   // 2. Active Season
@@ -139,7 +159,9 @@ async function main() {
     slot_number: i + 1,
     multiplier: Number((2.5 - i * 0.1).toFixed(2)),
   }));
-  const { error: weightErr } = await supabase.from("season_slot_weights").insert(weights);
+  const { error: weightErr } = await supabase
+    .from("season_slot_weights")
+    .insert(weights);
   if (weightErr) throw weightErr;
 
   // 5. Episodes (Ep 1 & Ep 2 scored; Ep 3 open for picks)
@@ -184,14 +206,36 @@ async function main() {
   const { data: tribes, error: tribeErr } = await supabase
     .from("tribes")
     .insert([
-      { season_id: season.id, name: "Kalo", color_hex: "#E11D48", status: "active", created_episode_number: 1 },
-      { season_id: season.id, name: "Tula", color_hex: "#2563EB", status: "active", created_episode_number: 1 },
-      { season_id: season.id, name: "Vesi", color_hex: "#D97706", status: "active", created_episode_number: 1 },
+      {
+        season_id: season.id,
+        name: "Kalo",
+        color_hex: "#E11D48",
+        status: "active",
+        created_episode_number: 1,
+      },
+      {
+        season_id: season.id,
+        name: "Tula",
+        color_hex: "#2563EB",
+        status: "active",
+        created_episode_number: 1,
+      },
+      {
+        season_id: season.id,
+        name: "Vesi",
+        color_hex: "#D97706",
+        status: "active",
+        created_episode_number: 1,
+      },
     ])
     .select();
   if (tribeErr) throw tribeErr;
   const tribeByName = Object.fromEntries(tribes.map((t) => [t.name, t]));
-  const orderedTribes = [tribeByName["Kalo"], tribeByName["Tula"], tribeByName["Vesi"]];
+  const orderedTribes = [
+    tribeByName["Kalo"],
+    tribeByName["Tula"],
+    tribeByName["Vesi"],
+  ];
 
   // 7. Castaways
   const { data: castaways, error: castErr } = await supabase
@@ -217,41 +261,94 @@ async function main() {
 
   // 8. Episode-Scoped Tribe Memberships
   const memberships = [
-    ...orderedCastaways.map((c) => ({ episode_id: ep1.id, tribe_id: c.tribeId, castaway_id: c.id })),
+    ...orderedCastaways.map((c) => ({
+      episode_id: ep1.id,
+      tribe_id: c.tribeId,
+      castaway_id: c.id,
+    })),
     ...orderedCastaways
       .filter((c) => c.id !== owen.id)
-      .map((c) => ({ episode_id: ep2.id, tribe_id: c.tribeId, castaway_id: c.id })),
+      .map((c) => ({
+        episode_id: ep2.id,
+        tribe_id: c.tribeId,
+        castaway_id: c.id,
+      })),
     ...orderedCastaways
       .filter((c) => c.id !== owen.id && c.id !== gavin.id)
-      .map((c) => ({ episode_id: ep3.id, tribe_id: c.tribeId, castaway_id: c.id })),
+      .map((c) => ({
+        episode_id: ep3.id,
+        tribe_id: c.tribeId,
+        castaway_id: c.id,
+      })),
   ];
-  const { error: memErr } = await supabase.from("tribe_memberships").insert(memberships);
+  const { error: memErr } = await supabase
+    .from("tribe_memberships")
+    .insert(memberships);
   if (memErr) throw memErr;
 
   // 9. Scoring Rubric
   const { data: rubric, error: rubErr } = await supabase
     .from("scoring_rubric")
     .insert([
-      { season_id: season.id, label: "Tribe Immunity Win", default_points: 3, scope: "tribe", category: "challenge", sort_order: 1 },
-      { season_id: season.id, label: "Tribe Reward Win", default_points: 2, scope: "tribe", category: "challenge", sort_order: 2 },
-      { season_id: season.id, label: "Survived Episode", default_points: 2, scope: "individual", category: "survival", sort_order: 3 },
-      { season_id: season.id, label: "Hidden Immunity Idol Found", default_points: 5, scope: "individual", category: "twist", sort_order: 4 },
-      { season_id: season.id, label: "Individual Immunity Win", default_points: 5, scope: "individual", category: "challenge", sort_order: 5 },
+      {
+        season_id: season.id,
+        label: "Tribe Immunity Win",
+        default_points: 3,
+        scope: "tribe",
+        category: "challenge",
+        sort_order: 1,
+      },
+      {
+        season_id: season.id,
+        label: "Tribe Reward Win",
+        default_points: 2,
+        scope: "tribe",
+        category: "challenge",
+        sort_order: 2,
+      },
+      {
+        season_id: season.id,
+        label: "Survived Episode",
+        default_points: 2,
+        scope: "individual",
+        category: "survival",
+        sort_order: 3,
+      },
+      {
+        season_id: season.id,
+        label: "Hidden Immunity Idol Found",
+        default_points: 5,
+        scope: "individual",
+        category: "twist",
+        sort_order: 4,
+      },
+      {
+        season_id: season.id,
+        label: "Individual Immunity Win",
+        default_points: 5,
+        scope: "individual",
+        category: "challenge",
+        sort_order: 5,
+      },
     ])
     .select();
   if (rubErr) throw rubErr;
   const rubricByLabel = Object.fromEntries(rubric.map((r) => [r.label, r]));
 
-  // 10. Episode 1 Lineups (Different rankings so lockouts hit different slots!)
+  // 10. Episode 1 Lineups (Dynamic for any number of users)
   const ids = orderedCastaways.map((c) => c.id);
-  const rotate = (arr: string[], shift: number) => [...arr.slice(shift), ...arr.slice(0, shift)];
-
-  const ep1Boards = [
-    { user: spencer, order: ids },                         // Owen in Slot #18, Gavin in Slot #12
-    { user: alex, order: [...ids].reverse() },             // Owen in Slot #1 (ouch!), Gavin in Slot #7
-    { user: jordan, order: rotate(ids, 5) },               // Owen in Slot #13, Gavin in Slot #7
-    { user: taylor, order: rotate(ids, 10) },              // Owen in Slot #8, Gavin in Slot #2 (ouch!)
+  const rotate = (arr: string[], shift: number) => [
+    ...arr.slice(shift),
+    ...arr.slice(0, shift),
   ];
+
+  const ep1Boards = users.map((user, idx) => {
+    let order: string[];
+    if (idx === 0) order = ids;                       // Owen in Slot #18, Gavin in Slot #12
+    else if (idx === 1) order = [...ids].reverse();   // Owen in Slot #1, Gavin in Slot #7
+    else order = rotate(ids, (idx * 5) % ids.length);
+    return { user, order };
+  });
 
   for (const board of ep1Boards) {
     const { data: lineup, error: lErr } = await supabase
@@ -270,14 +367,13 @@ async function main() {
     );
     if (sErr) throw sErr;
   }
-  // Note: Ep 2 lineups are intentionally omitted for all 4 players to test silent carry-over!
 
   // 11. Score Events (Ep 1 & Ep 2)
   const ep1Survivors = orderedCastaways.filter((c) => c.id !== owen.id);
   const ep2Survivors = ep1Survivors.filter((c) => c.id !== gavin.id);
 
   const scoreEvents = [
-    // Ep 1: Kalo & Tula win Immunity (tribe-level rows)
+    // Ep 1: Kalo & Tula win Immunity
     {
       season_id: season.id,
       episode_id: ep1.id,
@@ -325,7 +421,7 @@ async function main() {
       created_by: spencer.id,
     })),
 
-    // Ep 2: Kalo wins Immunity (Marcus sits out -> excluded_castaway_ids test!)
+    // Ep 2: Kalo wins Immunity (Marcus sits out -> excluded_castaway_ids test)
     {
       season_id: season.id,
       episode_id: ep2.id,
@@ -364,7 +460,14 @@ async function main() {
     })),
   ];
 
-  const { error: evErr } = await supabase.from("score_events").insert(scoreEvents);
+  const normalizedScoreEvents = scoreEvents.map((ev) => ({
+    excluded_castaway_ids: [] as string[],
+    ...ev,
+  }));
+
+  const { error: evErr } = await supabase
+    .from("score_events")
+    .insert(normalizedScoreEvents);
   if (evErr) throw evErr;
 
   // 12. Exits (Triggers permanent slot lockouts starting next episode)
@@ -388,7 +491,9 @@ async function main() {
   ]);
   if (exitErr) throw exitErr;
 
-  console.log("Seed complete! 18 castaways, 3 tribes, 3 episodes, 4 players, and 2 exits created.");
+  console.log(
+    `Seed complete! 18 castaways, 3 tribes, 3 episodes, ${users.length} players, and 2 exits created.`
+  );
 }
 
 main().catch((err) => {
