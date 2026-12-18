@@ -49,39 +49,72 @@ async function BoardDataLoader() {
     episodes.find((ep) => ep.status === "open") ??
     episodes[episodes.length - 1];
 
-  const [weightsRes, castawaysRes, tribesRes, membershipsRes, effectiveRes, lockedRes] =
-    await Promise.all([
-      supabase
-        .from("season_slot_weights")
-        .select("slot_number, multiplier")
-        .eq("season_id", season.id)
-        .order("slot_number", { ascending: true }),
-      supabase
-        .from("castaways")
-        .select("id, name, last_name")
-        .eq("season_id", season.id)
-        .order("last_name", { ascending: true }),
-      supabase
-        .from("tribes")
-        .select("id, name, color_hex")
-        .eq("season_id", season.id),
-      supabase
-        .from("tribe_memberships")
-        .select("castaway_id, tribe_id")
-        .eq("episode_id", targetEpisode.id),
-      supabase
-        .from("v_effective_lineups")
-        .select("slot_number, castaway_id, is_inherited")
-        .eq("episode_id", targetEpisode.id)
-        .eq("user_id", session.userId),
-      supabase
-        .from("v_user_locked_slots")
-        .select(
-          "slot_number, locked_castaway_id, locked_in_episode_number, exit_type, returned_in_episode_number, reopen_slot_on_return"
-        )
-        .eq("season_id", season.id)
-        .eq("user_id", session.userId),
-    ]);
+  const isSpoilerBlocked =
+    session.spoilerShieldEnabled &&
+    session.effectiveEpisodeCap < session.latestScoredEpisode &&
+    targetEpisode.episode_number > session.effectiveEpisodeCap;
+
+  // Short-circuit BEFORE querying locked slots or future tribe memberships so
+  // zero unrevealed eliminations serialize into the client payload.
+  if (isSpoilerBlocked) {
+    return (
+      <BoardEditor
+        seasonId={season.id}
+        seasonName={season.name}
+        seasonTimezone={season.timezone}
+        episodeId={targetEpisode.id}
+        episodeNumber={targetEpisode.episode_number}
+        episodeTitle={targetEpisode.title}
+        lockAt={targetEpisode.lock_at}
+        canEdit={false}
+        isInherited={false}
+        isSpoilerBlocked={true}
+        latestScoredEpisode={session.latestScoredEpisode}
+        initialSlots={[]}
+        castawaysById={{}}
+      />
+    );
+  }
+
+  const [
+    weightsRes,
+    castawaysRes,
+    tribesRes,
+    membershipsRes,
+    effectiveRes,
+    lockedRes,
+  ] = await Promise.all([
+    supabase
+      .from("season_slot_weights")
+      .select("slot_number, multiplier")
+      .eq("season_id", season.id)
+      .order("slot_number", { ascending: true }),
+    supabase
+      .from("castaways")
+      .select("id, name, last_name")
+      .eq("season_id", season.id)
+      .order("last_name", { ascending: true }),
+    supabase
+      .from("tribes")
+      .select("id, name, color_hex")
+      .eq("season_id", season.id),
+    supabase
+      .from("tribe_memberships")
+      .select("castaway_id, tribe_id")
+      .eq("episode_id", targetEpisode.id),
+    supabase
+      .from("v_effective_lineups")
+      .select("slot_number, castaway_id, is_inherited")
+      .eq("episode_id", targetEpisode.id)
+      .eq("user_id", session.userId),
+    supabase
+      .from("v_user_locked_slots")
+      .select(
+        "slot_number, locked_castaway_id, locked_in_episode_number, exit_type, returned_in_episode_number, reopen_slot_on_return"
+      )
+      .eq("season_id", season.id)
+      .eq("user_id", session.userId),
+  ]);
 
   const tribeById = new Map(
     (tribesRes.data ?? []).map((t) => [t.id, { name: t.name, color: t.color_hex }])
@@ -130,7 +163,6 @@ async function BoardDataLoader() {
     }
   }
 
-  // Build open slot assignments from effective lineup (or alphabetical fallback if Ep 1 unsubmitted)
   const effectiveBySlot = new Map<number, string>();
   let isInherited = false;
   for (const row of effectiveRes.data ?? []) {
@@ -178,11 +210,6 @@ async function BoardDataLoader() {
     targetEpisode.edits_enabled &&
     new Date(targetEpisode.lock_at).getTime() > Date.now();
 
-  const isSpoilerBlocked =
-    session.spoilerShieldEnabled &&
-    session.revealedThroughEpisode < session.latestScoredEpisode &&
-    targetEpisode.episode_number > session.latestScoredEpisode;
-
   return (
     <BoardEditor
       seasonId={season.id}
@@ -194,7 +221,7 @@ async function BoardDataLoader() {
       lockAt={targetEpisode.lock_at}
       canEdit={canEdit}
       isInherited={effectiveBySlot.size === 0 ? true : isInherited}
-      isSpoilerBlocked={isSpoilerBlocked}
+      isSpoilerBlocked={false}
       latestScoredEpisode={session.latestScoredEpisode}
       initialSlots={initialSlots}
       castawaysById={castawaysById}

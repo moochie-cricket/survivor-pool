@@ -1,17 +1,22 @@
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { ArrowDownRight, ArrowUpRight, Flame, Minus } from "lucide-react";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  EyeOff,
+  Flame,
+  Minus,
+} from "lucide-react";
+import { getCurrentSession } from "@/lib/auth/session";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 async function StandingsLeaderboard() {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  const session = await getCurrentSession();
+  if (!session) {
     redirect("/login");
   }
+
+  const supabase = await createServerSupabaseClient();
 
   const { data: season, error: seasonErr } = await supabase
     .from("seasons")
@@ -35,9 +40,13 @@ async function StandingsLeaderboard() {
     );
   }
 
-  const { data: standings, error: standErr } = await supabase.rpc("get_standings", {
-    p_season_id: season.id,
-  });
+  const { data: standings, error: standErr } = await supabase.rpc(
+    "get_standings",
+    {
+      p_season_id: season.id,
+      p_max_episode_number: session.effectiveEpisodeCap,
+    }
+  );
 
   if (standErr) {
     return (
@@ -47,6 +56,10 @@ async function StandingsLeaderboard() {
     );
   }
 
+  const isShieldHidingEpisodes =
+    session.spoilerShieldEnabled &&
+    session.effectiveEpisodeCap < session.latestScoredEpisode;
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
@@ -54,11 +67,32 @@ async function StandingsLeaderboard() {
           <h1 className="text-xl font-bold tracking-tight text-slate-900">
             Standings
           </h1>
-          <p className="text-sm text-slate-500">{season.name}</p>
+          <p className="text-sm text-slate-500">
+            {season.name} ·{" "}
+            {session.effectiveEpisodeCap === 0
+              ? "Pre-Premiere"
+              : `Through Ep ${session.effectiveEpisodeCap}`}
+          </p>
         </div>
-        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700">
-          <Flame className="h-3.5 w-3.5" />
-          Live Ledger
+
+        <span
+          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold shrink-0 ${
+            isShieldHidingEpisodes
+              ? "border border-indigo-200 bg-indigo-50 text-indigo-800"
+              : "bg-amber-50 text-amber-700"
+          }`}
+        >
+          {isShieldHidingEpisodes ? (
+            <>
+              <EyeOff className="h-3.5 w-3.5" />
+              Shielded (Ep {session.effectiveEpisodeCap})
+            </>
+          ) : (
+            <>
+              <Flame className="h-3.5 w-3.5" />
+              Live Ledger
+            </>
+          )}
         </span>
       </div>
 
@@ -67,7 +101,7 @@ async function StandingsLeaderboard() {
           {(standings ?? []).map((row) => {
             const rankDelta = Number(row.prev_rank) - Number(row.rank);
             const powerPct = Number(row.remaining_power_pct);
-            const isMe = row.user_id === user.id;
+            const isMe = row.user_id === session.userId;
 
             return (
               <li

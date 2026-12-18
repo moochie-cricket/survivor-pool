@@ -21,13 +21,10 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-async function AuthenticatedLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+async function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   const session = await getCurrentSession();
 
+  // Unauthenticated routes (/login, /auth/magic) render cleanly without the app nav chrome
   if (!session) {
     return <>{children}</>;
   }
@@ -35,7 +32,9 @@ async function AuthenticatedLayout({
   return (
     <AppShell
       userDisplayName={session.displayName}
+      userEmail={session.email}
       isAdmin={session.isAdmin}
+      seasonShortCode={session.activeSeasonShortCode}
       initialSpoilerShield={session.spoilerShieldEnabled}
       revealedThroughEpisode={session.revealedThroughEpisode}
       latestScoredEpisode={session.latestScoredEpisode}
@@ -52,15 +51,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={geistSans.variable}>
-      <body className="font-sans antialiased">
+      <body className="font-sans antialiased bg-slate-50 text-slate-900">
         <Suspense
           fallback={
-            <div className="flex min-h-dvh items-center justify-center bg-slate-50 text-sm text-slate-500">
-              Loading Survivor Pool...
-            </div>
+            <div className="min-h-dvh bg-slate-50" />
           }
         >
-          <AuthenticatedLayout>{children}</AuthenticatedLayout>
+          <AuthenticatedShell>{children}</AuthenticatedShell>
         </Suspense>
       </body>
     </html>

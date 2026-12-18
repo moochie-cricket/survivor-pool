@@ -6,9 +6,23 @@ export interface AppSession {
   displayName: string;
   isAdmin: boolean;
   activeSeasonId: string | null;
+  activeSeasonShortCode: string | null;
   spoilerShieldEnabled: boolean;
   revealedThroughEpisode: number;
   latestScoredEpisode: number;
+  effectiveEpisodeCap: number;
+}
+
+export function computeEffectiveEpisodeCap(params: {
+  spoilerShieldEnabled: boolean;
+  revealedThroughEpisode: number;
+  latestScoredEpisode: number;
+}): number {
+  const latest = Math.max(0, params.latestScoredEpisode);
+  if (!params.spoilerShieldEnabled) {
+    return latest;
+  }
+  return Math.max(0, Math.min(params.revealedThroughEpisode, latest));
 }
 
 export async function getCurrentSession(): Promise<AppSession | null> {
@@ -27,7 +41,7 @@ export async function getCurrentSession(): Promise<AppSession | null> {
 
   const { data: season } = await supabase
     .from("seasons")
-    .select("id")
+    .select("id, short_code")
     .eq("is_active", true)
     .maybeSingle();
 
@@ -59,14 +73,22 @@ export async function getCurrentSession(): Promise<AppSession | null> {
       prefs?.revealed_through_episode ?? latestScoredEpisode;
   }
 
+  const effectiveEpisodeCap = computeEffectiveEpisodeCap({
+    spoilerShieldEnabled,
+    revealedThroughEpisode,
+    latestScoredEpisode,
+  });
+
   return {
     userId: user.id,
     email: profile?.email ?? user.email ?? "",
     displayName: profile?.display_name ?? "Player",
     isAdmin: profile?.role === "admin",
     activeSeasonId: season?.id ?? null,
+    activeSeasonShortCode: season?.short_code ?? null,
     spoilerShieldEnabled,
     revealedThroughEpisode,
     latestScoredEpisode,
+    effectiveEpisodeCap,
   };
 }

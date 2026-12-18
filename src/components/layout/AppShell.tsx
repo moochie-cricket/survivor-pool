@@ -1,24 +1,32 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
   BarChart3,
   Eye,
   EyeOff,
   Flame,
   ListOrdered,
+  Loader2,
+  LogOut,
   Shield,
   Trophy,
   Users,
 } from "lucide-react";
+import {
+  revealNextEpisodeAction,
+  toggleSpoilerShieldAction,
+} from "@/app/actions/spoiler-shield";
 import { NAV_ITEMS, type NavIconKey } from "@/config/navigation";
 
 interface AppShellProps {
   children: React.ReactNode;
   userDisplayName: string;
+  userEmail?: string;
   isAdmin: boolean;
+  seasonShortCode?: string | null;
   impersonatingName?: string | null;
   initialSpoilerShield?: boolean;
   revealedThroughEpisode?: number;
@@ -45,14 +53,49 @@ function NavIcon({ name, active }: { name: NavIconKey; active: boolean }) {
 export function AppShell({
   children,
   userDisplayName,
+  userEmail,
   isAdmin,
+  seasonShortCode = null,
   impersonatingName = null,
   initialSpoilerShield = false,
   revealedThroughEpisode = 0,
   latestScoredEpisode = 0,
 }: AppShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+
   const [spoilerShield, setSpoilerShield] = useState(initialSpoilerShield);
+  const [revealedEp, setRevealedEp] = useState(revealedThroughEpisode);
+  const [latestEp, setLatestEp] = useState(latestScoredEpisode);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Stay in sync when Server Components revalidate (e.g., after revealing on /board)
+  useEffect(() => {
+    setSpoilerShield(initialSpoilerShield);
+    setRevealedEp(revealedThroughEpisode);
+    setLatestEp(latestScoredEpisode);
+  }, [initialSpoilerShield, revealedThroughEpisode, latestScoredEpisode]);
+
+  // Close avatar popover on outside tap or Escape
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [menuOpen]);
 
   const visibleNav = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
   const initials = userDisplayName
@@ -65,17 +108,55 @@ export function AppShell({
   const isRouteActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname.startsWith(href);
 
-  const hasHiddenEpisode = latestScoredEpisode > revealedThroughEpisode;
+  const effectiveCap = spoilerShield
+    ? Math.max(0, Math.min(revealedEp, latestEp))
+    : latestEp;
+  const hasHiddenEpisode = spoilerShield && effectiveCap < latestEp;
+
+  const handleToggleShield = () => {
+    const nextEnabled = !spoilerShield;
+    const optimisticCap = nextEnabled ? Math.max(0, latestEp - 1) : latestEp;
+    setSpoilerShield(nextEnabled);
+    setRevealedEp(optimisticCap);
+
+    startTransition(async () => {
+      const res = await toggleSpoilerShieldAction(nextEnabled);
+      setSpoilerShield(res.spoilerShieldEnabled);
+      setRevealedEp(res.revealedThroughEpisode);
+      setLatestEp(res.latestScoredEpisode);
+      router.refresh();
+    });
+  };
+
+  const handleRevealNext = () => {
+    const nextCap = Math.min(latestEp, effectiveCap + 1);
+    setRevealedEp(nextCap);
+
+    startTransition(async () => {
+      const res = await revealNextEpisodeAction(nextCap);
+      setSpoilerShield(res.spoilerShieldEnabled);
+      setRevealedEp(res.revealedThroughEpisode);
+      setLatestEp(res.latestScoredEpisode);
+      router.refresh();
+    });
+  };
 
   return (
     <div className="min-h-dvh bg-slate-50 text-slate-900 overflow-x-clip lg:flex">
       {/* Desktop Left Sidebar (lg+) */}
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:w-60 lg:flex-col lg:border-r lg:border-slate-200 lg:bg-white">
-        <div className="flex h-12 items-center gap-2 border-b border-slate-200 px-4">
-          <Flame className="h-5 w-5 text-amber-600 shrink-0" />
-          <span className="font-bold tracking-tight text-slate-900 truncate">
-            Survivor Pool
-          </span>
+        <div className="flex h-12 items-center justify-between gap-2 border-b border-slate-200 px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <Flame className="h-5 w-5 text-amber-600 shrink-0" />
+            <span className="font-bold tracking-tight text-slate-900 truncate">
+              Survivor Pool
+            </span>
+          </div>
+          {seasonShortCode && (
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 shrink-0">
+              {seasonShortCode}
+            </span>
+          )}
         </div>
 
         <nav aria-label="Primary" className="flex-1 space-y-1 p-3">
@@ -99,12 +180,12 @@ export function AppShell({
           })}
         </nav>
 
-        <div className="border-t border-slate-200 p-3">
+        <div className="border-t border-slate-200 p-3 space-y-2">
           <div className="flex items-center gap-3 rounded-lg px-2 py-1.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white shrink-0">
               {initials}
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium text-slate-900">
                 {userDisplayName}
               </p>
@@ -113,6 +194,15 @@ export function AppShell({
               </p>
             </div>
           </div>
+          <form action="/auth/signout" method="post">
+            <button
+              type="submit"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sign Out
+            </button>
+          </form>
         </div>
       </aside>
 
@@ -131,6 +221,11 @@ export function AppShell({
             >
               <Flame className="h-5 w-5 text-amber-600 shrink-0" />
               <span className="truncate text-sm sm:text-base">Survivor</span>
+              {seasonShortCode && (
+                <span className="hidden rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 sm:inline-block">
+                  {seasonShortCode}
+                </span>
+              )}
             </Link>
 
             {/* Center: Tablet Inline Nav (md to lg) */}
@@ -157,36 +252,86 @@ export function AppShell({
               })}
             </nav>
 
-            {/* Right: Spoiler Shield Toggle + Avatar */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Right: Spoiler Shield Toggle + Avatar Menu */}
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setSpoilerShield((prev) => !prev)}
+                disabled={isPending}
+                onClick={handleToggleShield}
                 aria-pressed={spoilerShield}
                 aria-label={
                   spoilerShield
                     ? "Disable Spoiler Shield"
                     : "Enable Spoiler Shield"
                 }
-                className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
+                style={{ touchAction: "manipulation" }}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 disabled:opacity-60 ${
                   spoilerShield
                     ? "border-indigo-300 bg-indigo-50 text-indigo-800"
                     : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                 }`}
               >
-                {spoilerShield ? (
+                {isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                ) : spoilerShield ? (
                   <EyeOff className="h-3.5 w-3.5 shrink-0" />
                 ) : (
                   <Eye className="h-3.5 w-3.5 shrink-0" />
                 )}
-                <span>{spoilerShield ? "Shield ON" : "Shield"}</span>
+                <span>
+                  {spoilerShield
+                    ? hasHiddenEpisode
+                      ? `Ep ${effectiveCap}`
+                      : "Shield ON"
+                    : "Shield"}
+                </span>
               </button>
 
-              <div
-                title={userDisplayName}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white shrink-0"
-              >
-                {initials}
+              {/* Avatar button with 44x44px hit target */}
+              <div className="relative" ref={menuRef}>
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((prev) => !prev)}
+                  aria-expanded={menuOpen}
+                  aria-haspopup="menu"
+                  aria-label="Account menu"
+                  className="flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                >
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white">
+                    {initials}
+                  </span>
+                </button>
+
+                {menuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-1 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-lg z-40"
+                  >
+                    <div className="border-b border-slate-100 px-2.5 py-2">
+                      <p className="truncate text-sm font-semibold text-slate-900">
+                        {userDisplayName}
+                      </p>
+                      {userEmail && (
+                        <p className="truncate text-xs text-slate-500">
+                          {userEmail}
+                        </p>
+                      )}
+                      <p className="mt-0.5 text-[11px] font-medium text-amber-700">
+                        {isAdmin ? "Commissioner" : "Pool Player"}
+                      </p>
+                    </div>
+                    <form action="/auth/signout" method="post" className="pt-1">
+                      <button
+                        type="submit"
+                        role="menuitem"
+                        className="flex min-h-[40px] w-full items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        <LogOut className="h-4 w-4 text-slate-500" />
+                        Sign Out
+                      </button>
+                    </form>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -208,16 +353,27 @@ export function AppShell({
         {spoilerShield && (
           <div className="flex items-center justify-between gap-2 bg-indigo-950 px-3 py-2 text-xs font-medium text-indigo-100 sm:px-4 lg:px-8">
             <span className="truncate">
-              Spoiler Shield ON — showing through Episode{" "}
-              {revealedThroughEpisode}
+              {hasHiddenEpisode
+                ? `Spoiler Shield ON — showing through Episode ${effectiveCap}`
+                : `Spoiler Shield ARMED — caught up through Episode ${effectiveCap}`}
             </span>
-            {hasHiddenEpisode && (
+            {hasHiddenEpisode ? (
               <button
                 type="button"
-                onClick={() => setSpoilerShield(false)}
-                className="rounded bg-indigo-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-400 shrink-0"
+                disabled={isPending}
+                onClick={handleRevealNext}
+                className="rounded bg-indigo-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-50 shrink-0"
               >
-                Reveal Ep {revealedThroughEpisode + 1}
+                {isPending ? "Revealing..." : `Reveal Ep ${effectiveCap + 1}`}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={handleToggleShield}
+                className="rounded bg-white/15 px-2.5 py-1 text-xs font-semibold text-indigo-100 hover:bg-white/25 disabled:opacity-50 shrink-0"
+              >
+                Turn Off
               </button>
             )}
           </div>
