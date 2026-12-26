@@ -1,10 +1,17 @@
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getImpersonatedUserId } from "@/lib/auth/impersonation";
+import {
+  createServerSupabaseClient,
+  createServiceRoleClient,
+} from "@/lib/supabase/server";
 
 export interface AppSession {
   userId: string;
+  effectiveUserId: string;
   email: string;
   displayName: string;
   isAdmin: boolean;
+  impersonatingUserId: string | null;
+  impersonatingDisplayName: string | null;
   activeSeasonId: string | null;
   activeSeasonShortCode: string | null;
   spoilerShieldEnabled: boolean;
@@ -45,6 +52,28 @@ export async function getCurrentSession(): Promise<AppSession | null> {
     .eq("is_active", true)
     .maybeSingle();
 
+  const isAdmin = profile?.role === "admin";
+
+  let impersonatingUserId: string | null = null;
+  let impersonatingDisplayName: string | null = null;
+
+  if (isAdmin) {
+    const candidateId = await getImpersonatedUserId(user.id);
+    if (candidateId && candidateId !== user.id) {
+      const admin = createServiceRoleClient();
+      const { data: targetProfile } = await admin
+        .from("profiles")
+        .select("id, display_name")
+        .eq("id", candidateId)
+        .maybeSingle();
+
+      if (targetProfile) {
+        impersonatingUserId = targetProfile.id;
+        impersonatingDisplayName = targetProfile.display_name;
+      }
+    }
+  }
+
   let spoilerShieldEnabled = false;
   let revealedThroughEpisode = 0;
   let latestScoredEpisode = 0;
@@ -81,9 +110,12 @@ export async function getCurrentSession(): Promise<AppSession | null> {
 
   return {
     userId: user.id,
+    effectiveUserId: impersonatingUserId ?? user.id,
     email: profile?.email ?? user.email ?? "",
     displayName: profile?.display_name ?? "Player",
-    isAdmin: profile?.role === "admin",
+    isAdmin,
+    impersonatingUserId,
+    impersonatingDisplayName,
     activeSeasonId: season?.id ?? null,
     activeSeasonShortCode: season?.short_code ?? null,
     spoilerShieldEnabled,

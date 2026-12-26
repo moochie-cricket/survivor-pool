@@ -15,6 +15,7 @@ import {
   Trophy,
   Users,
 } from "lucide-react";
+import { exitImpersonationAction } from "@/app/actions/impersonation";
 import {
   revealNextEpisodeAction,
   toggleSpoilerShieldAction,
@@ -137,6 +138,13 @@ export function AppShell({
       setSpoilerShield(res.spoilerShieldEnabled);
       setRevealedEp(res.revealedThroughEpisode);
       setLatestEp(res.latestScoredEpisode);
+      router.refresh();
+    });
+  };
+
+  const handleExitImpersonation = () => {
+    startTransition(async () => {
+      await exitImpersonationAction();
       router.refresh();
     });
   };
@@ -340,12 +348,18 @@ export function AppShell({
         {/* Stacked Context Banners (Priority 1: Impersonation, Priority 2: Spoiler Shield) */}
         {impersonatingName && (
           <div className="flex items-center justify-between gap-2 bg-amber-600 px-3 py-2 text-xs font-medium text-white sm:px-4 lg:px-8">
-            <span className="truncate">Acting as {impersonatingName}</span>
+            <span className="truncate">
+              Acting as <strong>{impersonatingName}</strong> — Changes save to
+              their board
+            </span>
             <button
               type="button"
-              className="rounded bg-white/20 px-2.5 py-1 text-xs font-semibold hover:bg-white/30 shrink-0"
+              disabled={isPending}
+              onClick={handleExitImpersonation}
+              style={{ touchAction: "manipulation" }}
+              className="rounded bg-white/20 px-2.5 py-1 text-xs font-semibold hover:bg-white/30 disabled:opacity-60 shrink-0"
             >
-              Exit
+              {isPending ? "Exiting..." : "Exit"}
             </button>
           </div>
         )}

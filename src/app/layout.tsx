@@ -35,6 +35,7 @@ async function AuthenticatedShell({ children }: { children: React.ReactNode }) {
       userEmail={session.email}
       isAdmin={session.isAdmin}
       seasonShortCode={session.activeSeasonShortCode}
+      impersonatingName={session.impersonatingDisplayName}
       initialSpoilerShield={session.spoilerShieldEnabled}
       revealedThroughEpisode={session.revealedThroughEpisode}
       latestScoredEpisode={session.latestScoredEpisode}
@@ -52,11 +53,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={geistSans.variable}>
       <body className="font-sans antialiased bg-slate-50 text-slate-900">
-        <Suspense
-          fallback={
-            <div className="min-h-dvh bg-slate-50" />
-          }
-        >
+        <Suspense fallback={<div className="min-h-dvh bg-slate-50" />}>
           <AuthenticatedShell>{children}</AuthenticatedShell>
         </Suspense>
       </body>

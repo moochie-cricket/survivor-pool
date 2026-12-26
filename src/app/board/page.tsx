@@ -1,22 +1,40 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
+import { ShieldAlert } from "lucide-react";
 import {
   BoardEditor,
   type BoardCastaway,
   type BoardSlotItem,
 } from "@/components/board/BoardEditor";
 import { getCurrentSession } from "@/lib/auth/session";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  createServerSupabaseClient,
+  createServiceRoleClient,
+} from "@/lib/supabase/server";
 
-async function BoardDataLoader() {
+interface BoardPageProps {
+  searchParams: Promise<{ episode?: string }>;
+}
+
+async function BoardDataLoader({ searchParams }: BoardPageProps) {
   const session = await getCurrentSession();
   if (!session) {
     redirect("/login");
   }
 
-  const supabase = await createServerSupabaseClient();
+  const { episode: episodeParam } = await searchParams;
+  const isImpersonating = Boolean(
+    session.isAdmin && session.impersonatingUserId
+  );
+  const targetUserId = session.effectiveUserId;
 
-  const { data: season } = await supabase
+  // Use Service Role when impersonating so RLS does not hide another user's pre-lock board
+  const db = isImpersonating
+    ? createServiceRoleClient()
+    : await createServerSupabaseClient();
+
+  const { data: season } = await db
     .from("seasons")
     .select("id, name, timezone")
     .eq("is_active", true)
@@ -30,7 +48,7 @@ async function BoardDataLoader() {
     );
   }
 
-  const { data: episodes } = await supabase
+  const { data: episodes } = await db
     .from("episodes")
     .select("id, episode_number, title, lock_at, status, edits_enabled")
     .eq("season_id", season.id)
@@ -44,21 +62,25 @@ async function BoardDataLoader() {
     );
   }
 
-  // Pick the first open episode; otherwise fall back to the most recent episode
+  const requestedEpNum =
+    isImpersonating && episodeParam ? Number(episodeParam) : null;
   const targetEpisode =
+    (requestedEpNum
+      ? episodes.find((ep) => ep.episode_number === requestedEpNum)
+      : null) ??
     episodes.find((ep) => ep.status === "open") ??
     episodes[episodes.length - 1];
 
   const isSpoilerBlocked =
+    !isImpersonating &&
     session.spoilerShieldEnabled &&
     session.effectiveEpisodeCap < session.latestScoredEpisode &&
     targetEpisode.episode_number > session.effectiveEpisodeCap;
 
-  // Short-circuit BEFORE querying locked slots or future tribe memberships so
-  // zero unrevealed eliminations serialize into the client payload.
   if (isSpoilerBlocked) {
     return (
       <BoardEditor
+        key={`blocked-${targetEpisode.id}`}
         seasonId={season.id}
         seasonName={season.name}
         seasonTimezone={season.timezone}
@@ -84,43 +106,49 @@ async function BoardDataLoader() {
     effectiveRes,
     lockedRes,
   ] = await Promise.all([
-    supabase
+    db
       .from("season_slot_weights")
       .select("slot_number, multiplier")
       .eq("season_id", season.id)
       .order("slot_number", { ascending: true }),
-    supabase
+    db
       .from("castaways")
       .select("id, name, last_name")
       .eq("season_id", season.id)
       .order("last_name", { ascending: true }),
-    supabase
+    db
       .from("tribes")
       .select("id, name, color_hex")
       .eq("season_id", season.id),
-    supabase
+    db
       .from("tribe_memberships")
       .select("castaway_id, tribe_id")
       .eq("episode_id", targetEpisode.id),
-    supabase
+    db
       .from("v_effective_lineups")
       .select("slot_number, castaway_id, is_inherited")
       .eq("episode_id", targetEpisode.id)
-      .eq("user_id", session.userId),
-    supabase
+      .eq("user_id", targetUserId),
+    db
       .from("v_user_locked_slots")
       .select(
         "slot_number, locked_castaway_id, locked_in_episode_number, exit_type, returned_in_episode_number, reopen_slot_on_return"
       )
       .eq("season_id", season.id)
-      .eq("user_id", session.userId),
+      .eq("user_id", targetUserId),
   ]);
 
   const tribeById = new Map(
-    (tribesRes.data ?? []).map((t) => [t.id, { name: t.name, color: t.color_hex }])
+    (tribesRes.data ?? []).map((t) => [
+      t.id,
+      { name: t.name, color: t.color_hex },
+    ])
   );
   const tribeByCastawayId = new Map(
-    (membershipsRes.data ?? []).map((m) => [m.castaway_id, tribeById.get(m.tribe_id)])
+    (membershipsRes.data ?? []).map((m) => [
+      m.castaway_id,
+      tribeById.get(m.tribe_id),
+    ])
   );
 
   const castawaysById: Record<string, BoardCastaway> = {};
@@ -135,7 +163,6 @@ async function BoardDataLoader() {
     };
   }
 
-  // Build locked slot lookup for targetEpisode
   const lockedBySlot = new Map<
     number,
     { castawayId: string; episodeNumber: number; exitType: string }
@@ -206,39 +233,74 @@ async function BoardDataLoader() {
   });
 
   const canEdit =
-    targetEpisode.status === "open" &&
-    targetEpisode.edits_enabled &&
-    new Date(targetEpisode.lock_at).getTime() > Date.now();
+    isImpersonating ||
+    (targetEpisode.status === "open" &&
+      targetEpisode.edits_enabled &&
+      new Date(targetEpisode.lock_at).getTime() > Date.now());
 
   return (
-    <BoardEditor
-      seasonId={season.id}
-      seasonName={season.name}
-      seasonTimezone={season.timezone}
-      episodeId={targetEpisode.id}
-      episodeNumber={targetEpisode.episode_number}
-      episodeTitle={targetEpisode.title}
-      lockAt={targetEpisode.lock_at}
-      canEdit={canEdit}
-      isInherited={effectiveBySlot.size === 0 ? true : isInherited}
-      isSpoilerBlocked={false}
-      latestScoredEpisode={session.latestScoredEpisode}
-      initialSlots={initialSlots}
-      castawaysById={castawaysById}
-    />
+    <div className="space-y-4">
+      {isImpersonating && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+            <ShieldAlert className="h-4 w-4 text-amber-700 shrink-0" />
+            <span>
+              God Mode Override — Editing{" "}
+              {session.impersonatingDisplayName}&apos;s Board (Lock deadlines
+              bypassed)
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {episodes.map((ep) => {
+              const active = ep.id === targetEpisode.id;
+              return (
+                <Link
+                  key={ep.id}
+                  href={`/board?episode=${ep.episode_number}`}
+                  className={`inline-flex min-h-[34px] items-center rounded-full border px-3 text-xs font-semibold shrink-0 transition-colors ${
+                    active
+                      ? "border-amber-700 bg-amber-700 text-white"
+                      : "border-amber-200 bg-white text-amber-900 hover:bg-amber-100"
+                  }`}
+                >
+                  Ep {ep.episode_number} ({ep.status})
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <BoardEditor
+        key={`${targetUserId}-${targetEpisode.id}`}
+        seasonId={season.id}
+        seasonName={season.name}
+        seasonTimezone={season.timezone}
+        episodeId={targetEpisode.id}
+        episodeNumber={targetEpisode.episode_number}
+        episodeTitle={targetEpisode.title}
+        lockAt={targetEpisode.lock_at}
+        canEdit={canEdit}
+        isInherited={effectiveBySlot.size === 0 ? true : isInherited}
+        isSpoilerBlocked={false}
+        latestScoredEpisode={session.latestScoredEpisode}
+        initialSlots={initialSlots}
+        castawaysById={castawaysById}
+      />
+    </div>
   );
 }
 
-export default function BoardPage() {
+export default function BoardPage(props: BoardPageProps) {
   return (
     <Suspense
       fallback={
         <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500 shadow-xs">
-          Loading your Survivor board...
+          Loading Survivor board...
         </div>
       }
     >
-      <BoardDataLoader />
+      <BoardDataLoader searchParams={props.searchParams} />
     </Suspense>
   );
 }
